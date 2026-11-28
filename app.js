@@ -163,7 +163,7 @@ async function initStore() {
 
 async function initThree() {
   try {
-    THREE = await import("https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js");
+    THREE = await import("./three.module.js");
     setupThreeRenderer();
     threeReady = true;
   } catch (error) {
@@ -1027,6 +1027,7 @@ function setupFirstPersonControls() {
   joystick.addEventListener("pointercancel", releaseStick);
 
   $("#resetViewBtn").addEventListener("click", resetView);
+  $("#hudWriteBtn").addEventListener("click", () => { if (currentRoom) openComposeModal(currentRoom); });
   document.addEventListener("keydown", (event) => {
     if (!$("#room").classList.contains("is-active") || modalRoot.childElementCount) return;
     if (["INPUT", "TEXTAREA"].includes(event.target.tagName)) return;
@@ -1091,13 +1092,13 @@ function renderRoom(room) {
     resizeThree();
     updateNoteObjects(room);
     notesLayer.hidden = true;
-    $(".scene-hud").hidden = false;
-    $(".crosshair").hidden = false;
+    if ($(".scene-hud")) $(".scene-hud").hidden = false;
+    if ($(".crosshair")) $(".crosshair").hidden = false;
     $("#sceneHint").textContent = "Drag to look · WASD or joystick to walk";
   } else {
     notesLayer.hidden = false;
-    $(".scene-hud").hidden = true;
-    $(".crosshair").hidden = true;
+    if ($(".scene-hud")) $(".scene-hud").hidden = true;
+    if ($(".crosshair")) $(".crosshair").hidden = true;
     const columns = window.innerWidth < 600 ? 2 : 3;
     const visible = notes.slice(0, 12);
     const rows = Math.ceil(visible.length / columns);
@@ -1470,6 +1471,28 @@ function bindEvents() {
   });
 
 }
+
+let reportedFailure = false;
+function reportFailure(error) {
+  if (reportedFailure) return;
+  reportedFailure = true;
+  console.error("Amorium recovered from an error:", error);
+  try {
+    if (currentRoom) {
+      notesLayer.hidden = false;
+      if ($(".scene-hud")) $(".scene-hud").hidden = true;
+      if ($(".crosshair")) $(".crosshair").hidden = true;
+      const notes = Object.entries(currentRoom.notes || {});
+      notesLayer.innerHTML = notes.length
+        ? notes.map(([id, note]) => noteCardMarkup(note, id, 0, 1, 1)).join("")
+        : "<p class='muted'>Your room is here — use “Write or draw a note” to leave something ♡</p>";
+    }
+    toast("Switched to the simple view so you can keep writing ♡");
+  } catch (_) {}
+}
+
+window.addEventListener("error", (event) => reportFailure(event.error || event.message));
+window.addEventListener("unhandledrejection", (event) => reportFailure(event.reason));
 
 async function init() {
   bindEvents();
