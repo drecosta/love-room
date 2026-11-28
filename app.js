@@ -33,7 +33,7 @@ const notesLayer = $("#notesLayer");
 
 let mode = "local";
 let fb = null;
-let identity = null;
+let identity = loadIdentity();
 let pendingInvite = null;
 let currentRoom = null;
 let currentRoomId = null;
@@ -794,6 +794,7 @@ function buildRoomScene(room) {
     new THREE.BoxGeometry(9.4, 3.8, 9.4),
     new THREE.MeshStandardMaterial({ color: theme.wall, side: THREE.BackSide, roughness: 0.95 })
   );
+  shell.position.y = 1.9;
   roomGroup.add(shell);
 
   const floor = new THREE.Mesh(
@@ -1512,13 +1513,21 @@ async function init() {
   const params = new URLSearchParams(location.search);
   const code = params.get("room");
   if (code) pendingInvite = code.toUpperCase();
+  if (identity) {
+    updateIdentityChip();
+    showHome();
+  } else {
+    showScreen("onboarding");
+  }
   await Promise.all([initStore(), initThree()]);
   await importSeedIfPresent();
-  if (!identity) {
-    showScreen("onboarding");
+  if (!identity) return;
+  updateIdentityChip();
+  if ($("#room").classList.contains("is-active") && currentRoomId) {
+    pendingInvite = null;
+    openRoom(currentRoomId);
     return;
   }
-  updateIdentityChip();
   if (pendingInvite) {
     const joined = await enterWithInvite(pendingInvite);
     pendingInvite = null;
