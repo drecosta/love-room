@@ -697,9 +697,10 @@ function disposeObject(object) {
 
 function resetView() {
   if (!camera) return;
-  camera.position.set(0, 1.62, 2.9);
+  const portrait = camera.aspect < 1.1;
+  camera.position.set(0, portrait ? 1.72 : 1.62, portrait ? 3.25 : 2.9);
   yaw = 0;
-  pitch = -0.02;
+  pitch = portrait ? 0.03 : -0.02;
   camera.rotation.set(pitch, yaw, 0, "YXZ");
   stick.x = 0;
   stick.y = 0;
@@ -714,6 +715,7 @@ function resizeThree() {
   if (!width || !height) return;
   renderer.setSize(width, height, false);
   camera.aspect = width / height;
+  camera.fov = camera.aspect < 1.1 ? 88 : camera.aspect < 1.4 ? 80 : 72;
   camera.updateProjectionMatrix();
 }
 
@@ -949,9 +951,15 @@ function updateNoteObjects(room) {
     paper.position.z = 0.042;
     paper.material.map = paperTextureFor(note, locked, paper);
     paper.material.needsUpdate = true;
+    const hitArea = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.62, 1.24),
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide })
+    );
+    hitArea.position.z = 0.06;
     frame.userData.noteId = id;
     paper.userData.noteId = id;
-    group.add(frame, paper);
+    hitArea.userData.noteId = id;
+    group.add(frame, paper, hitArea);
     group.position.set(slot.p[0], slot.p[1], slot.p[2]);
     group.rotation.y = slot.ry;
     group.rotation.z = ((seed % 7) - 3) * 0.012;
@@ -978,7 +986,9 @@ function setupFirstPersonControls() {
     if (hit) { chime(); openLetterModal(currentRoom, hit.object.userData.noteId); }
   };
 
+  let suppressTap = false;
   canvas.addEventListener("pointerdown", (event) => {
+    suppressTap = false;
     lookDrag = { x: event.clientX, y: event.clientY, startYaw: yaw, startPitch: pitch, moved: 0 };
     canvas.setPointerCapture?.(event.pointerId);
     $("#sceneHint").textContent = "Drag to look · WASD or joystick to walk";
@@ -989,16 +999,18 @@ function setupFirstPersonControls() {
     const dy = event.clientY - lookDrag.y;
     lookDrag.moved = Math.max(lookDrag.moved, Math.hypot(dx, dy));
     if (lookDrag.moved > 3) {
+      if (lookDrag.moved > 12) suppressTap = true;
       yaw = lookDrag.startYaw - dx * 0.0032;
       pitch = Math.max(-1.1, Math.min(1.1, lookDrag.startPitch - dy * 0.0028));
       camera.rotation.set(pitch, yaw, 0, "YXZ");
     }
   });
-  canvas.addEventListener("pointerup", (event) => {
-    if (lookDrag && lookDrag.moved < 7) raycastNote(event);
-    lookDrag = null;
+  canvas.addEventListener("pointerup", () => { lookDrag = null; });
+  canvas.addEventListener("pointercancel", () => { lookDrag = null; suppressTap = true; });
+  canvas.addEventListener("click", (event) => {
+    if (suppressTap) { suppressTap = false; return; }
+    raycastNote(event);
   });
-  canvas.addEventListener("pointercancel", () => { lookDrag = null; });
 
   const moveStick = (event) => {
     const rect = joystick.getBoundingClientRect();
@@ -1028,6 +1040,7 @@ function setupFirstPersonControls() {
 
   $("#resetViewBtn").addEventListener("click", resetView);
   $("#hudWriteBtn").addEventListener("click", () => { if (currentRoom) openComposeModal(currentRoom); });
+  $("#hudListBtn").addEventListener("click", () => { if (currentRoom) openListModal(currentRoom); });
   document.addEventListener("keydown", (event) => {
     if (!$("#room").classList.contains("is-active") || modalRoot.childElementCount) return;
     if (["INPUT", "TEXTAREA"].includes(event.target.tagName)) return;
@@ -1114,8 +1127,8 @@ function openRoom(id, isNew = false) {
   const changedRoom = currentRoomId !== id;
   if (roomUnsub) roomUnsub();
   currentRoomId = id;
-  if (threeReady && changedRoom) resetView();
   showScreen("room");
+  if (threeReady && changedRoom) { resizeThree(); resetView(); }
   updateStatusPill();
   if (isNew) toast("Make yourself at home ✦");
   roomUnsub = watch(`rooms/${id}`, renderRoom);

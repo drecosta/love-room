@@ -367,8 +367,9 @@ h2{font-size:clamp(20px,3.4vw,28px);font-weight:600}
 .drawing-caption{font-family:"Caveat",cursive;font-size:23px;color:#7a5168;margin-top:14px;text-align:center}
 .list-thumb{width:42px;height:42px;border-radius:8px;object-fit:cover;flex:none;background:#fff8ec}
 @media(max-width:600px){
-  .hud-top span{font-size:9px;padding:6px 9px;max-width:58vw}
-  .hud-top .hud-btn{font-size:9px;padding:6px 9px}
+  .hud-top>span:first-child{display:none}
+  .hud-actions{width:100%;justify-content:flex-end;gap:5px}
+  .hud-top .hud-btn{font-size:9px;padding:6px 8px}
   .joystick{width:80px;height:80px;left:12px;bottom:12px}
   .joystick-knob{width:33px;height:33px}
   .hud-bottom{right:10px;bottom:14px;font-size:9px;max-width:52vw;text-align:right}
