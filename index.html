@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#160d1f">
+<meta name="description" content="Amorium is a tiny 3D love room for letters you and your favorite person keep forever.">
+<title>Amorium · A room for our words</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Caveat:wght@400;600;700&family=DM+Sans:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="ambient" aria-hidden="true">
+  <span class="orb orb-a"></span>
+  <span class="orb orb-b"></span>
+  <span class="orb orb-c"></span>
+  <div class="starfield"></div>
+</div>
+
+<div id="app">
+  <section id="onboarding" class="screen is-active">
+    <div class="onboard-shell">
+      <div class="brand-lockup">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 48 48" fill="none"><path d="M24 41C10 33 5 25 8 17c2.7-7 12.3-9 16-2 3.7-7 13.3-5 16 2 3 8-2 16-16 24Z" fill="currentColor"/><path d="M14 22c4-3 7-3 10 0 3-3 6-3 10 0" stroke="#fff" stroke-width="2.4" stroke-linecap="round" opacity=".55"/></svg>
+        </div>
+        <span class="brand-name">Amorium</span>
+      </div>
+
+      <div class="onboard-card glass">
+        <div class="onboard-visual" aria-hidden="true">
+          <div class="mini-room">
+            <div class="mini-wall"></div>
+            <div class="mini-window"><i></i><i></i><i></i><i></i></div>
+            <div class="mini-note n1"></div>
+            <div class="mini-note n2"></div>
+            <div class="mini-note n3"></div>
+            <div class="mini-floor"></div>
+          </div>
+        </div>
+        <p class="eyebrow">A tiny room for big feelings</p>
+        <h1>First, what should<br>we call <em>you?</em></h1>
+        <p class="muted onboard-copy">Pick a little face and a name. That's how your letters will be signed.</p>
+
+        <label class="field-label" for="usernameInput">Your username</label>
+        <div class="input-wrap">
+          <input id="usernameInput" maxlength="18" autocomplete="off" spellcheck="false" placeholder="e.g. moon_child" aria-describedby="usernameHint">
+        </div>
+        <p id="usernameHint" class="hint">2–18 letters, numbers or underscores.</p>
+
+        <p class="field-label">Choose your little icon</p>
+        <div id="avatarPicker" class="avatar-picker" role="radiogroup" aria-label="Choose your avatar"></div>
+
+        <button id="startBtn" class="btn btn-primary btn-full" type="button">
+          <span>Step into Amorium</span><span class="btn-spark">✦</span>
+        </button>
+        <p class="fineprint">No passwords, no fuss. Just your words, kept close.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="home" class="screen">
+    <header class="topbar">
+      <div class="brand-lockup compact">
+        <div class="brand-mark" aria-hidden="true"><svg viewBox="0 0 48 48" fill="none"><path d="M24 41C10 33 5 25 8 17c2.7-7 12.3-9 16-2 3.7-7 13.3-5 16 2 3 8-2 16-16 24Z" fill="currentColor"/></svg></div>
+        <span class="brand-name">Amorium</span>
+      </div>
+      <div class="topbar-right">
+        <button id="statusBtn" class="status-pill" type="button" title="How your letters are stored"><span class="status-dot"></span><span id="statusText">Connecting…</span></button>
+        <button id="profileBtn" class="identity-chip" type="button" aria-label="Edit your profile"><span id="identityAvatar" class="chip-avatar">🌙</span><span id="identityName" class="chip-name">you</span></button>
+      </div>
+    </header>
+
+    <main class="home-main">
+      <div class="hero">
+        <p class="eyebrow">Your little corner of the universe</p>
+        <h1>Rooms made of<br><em>words & warmth.</em></h1>
+        <p class="muted">Create a room, invite your favorite person, and leave letters on the walls.</p>
+        <div class="hero-actions">
+          <button id="createRoomBtn" class="btn btn-primary" type="button"><span class="btn-icon">＋</span> Create a love room</button>
+          <button id="joinRoomBtn" class="btn btn-ghost" type="button"><span class="btn-icon">⌁</span> Join with a code</button>
+        </div>
+      </div>
+
+      <div class="section-head">
+        <h2>Our rooms <span id="roomCount" class="count-badge">0</span></h2>
+        <span class="section-line"></span>
+      </div>
+      <div id="roomList" class="room-grid"></div>
+    </main>
+  </section>
+
+  <section id="room" class="screen">
+    <header class="room-topbar">
+      <button id="backBtn" class="icon-btn" type="button" aria-label="Back to rooms">‹</button>
+      <div class="room-title-block">
+        <h1 id="roomTitle">Our room</h1>
+        <p id="roomMeta">a place for our words</p>
+      </div>
+      <div class="room-top-actions">
+        <button id="soundBtn" class="icon-btn" type="button" aria-label="Toggle sounds" title="Toggle sounds">♫</button>
+        <button id="inviteBtn" class="btn btn-small btn-primary" type="button">✦ Invite</button>
+      </div>
+    </header>
+
+    <div class="room-layout">
+      <div class="scene-wrap">
+        <div id="scene" class="scene" role="group" aria-label="3D love room. Drag to look around.">
+          <div class="room-3d">
+            <div class="wall wall-back"></div>
+            <div class="wall wall-left"></div>
+            <div class="wall wall-right"></div>
+            <div class="floor"></div>
+            <div class="rug"></div>
+            <div class="window"><div class="window-sun"></div><div class="window-stars"></div><div class="window-frame-v"></div><div class="window-frame-h"></div></div>
+            <div class="string-lights"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+            <div class="shelf"><span class="shelf-book b1"></span><span class="shelf-book b2"></span><span class="shelf-book b3"></span><span class="shelf-plant">🪴</span></div>
+            <div class="lamp"><span class="lamp-shade"></span><span class="lamp-glow"></span></div>
+            <div id="notesLayer" class="notes-layer"></div>
+            <div id="heartsLayer" class="hearts-layer" aria-hidden="true"></div>
+          </div>
+          <div class="scene-hint" id="sceneHint">drag to look around ✦</div>
+        </div>
+      </div>
+
+      <aside class="room-sidebar">
+        <div class="sidebar-card glass">
+          <p class="eyebrow">In this room</p>
+          <h2>Our people</h2>
+          <div id="memberList" class="member-list"></div>
+          <div class="room-code-row">
+            <span>Room code</span>
+            <button id="copyCodeBtn" class="code-chip" type="button"><span id="roomCodeText">------</span> ⧉</button>
+          </div>
+        </div>
+        <div class="sidebar-card glass soft-card">
+          <p class="eyebrow">Letters left here</p>
+          <div class="stat-row"><strong id="noteCount">0</strong><span>and counting</span></div>
+          <p id="roomSince" class="muted tiny">Our room opened today.</p>
+          <button id="listBtn" class="btn btn-ghost btn-full btn-small" type="button">Read all letters</button>
+        </div>
+      </aside>
+    </div>
+
+    <div class="room-bottom">
+      <button id="writeBtn" class="btn btn-primary btn-write" type="button"><span class="btn-icon">✎</span> Write a letter</button>
+    </div>
+  </section>
+</div>
+
+<div id="modalRoot" aria-live="polite"></div>
+<div id="toastRoot" aria-live="polite"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
