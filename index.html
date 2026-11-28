@@ -77,7 +77,7 @@
       <div class="hero">
         <p class="eyebrow">Your little corner of the universe</p>
         <h1>Rooms made of<br><em>words & warmth.</em></h1>
-        <p class="muted">Create a room, invite your favorite person, and leave letters on the walls.</p>
+        <p class="muted">Walk into a 3D room, invite your favorite person, and leave letters and little drawings on the walls.</p>
         <div class="hero-actions">
           <button id="createRoomBtn" class="btn btn-primary" type="button"><span class="btn-icon">＋</span> Create a love room</button>
           <button id="joinRoomBtn" class="btn btn-ghost" type="button"><span class="btn-icon">⌁</span> Join with a code</button>
@@ -107,21 +107,16 @@
 
     <div class="room-layout">
       <div class="scene-wrap">
-        <div id="scene" class="scene" role="group" aria-label="3D love room. Drag to look around.">
-          <div class="room-3d">
-            <div class="wall wall-back"></div>
-            <div class="wall wall-left"></div>
-            <div class="wall wall-right"></div>
-            <div class="floor"></div>
-            <div class="rug"></div>
-            <div class="window"><div class="window-sun"></div><div class="window-stars"></div><div class="window-frame-v"></div><div class="window-frame-h"></div></div>
-            <div class="string-lights"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
-            <div class="shelf"><span class="shelf-book b1"></span><span class="shelf-book b2"></span><span class="shelf-book b3"></span><span class="shelf-plant">🪴</span></div>
-            <div class="lamp"><span class="lamp-shade"></span><span class="lamp-glow"></span></div>
-            <div id="notesLayer" class="notes-layer"></div>
-            <div id="heartsLayer" class="hearts-layer" aria-hidden="true"></div>
+        <div id="scene" class="scene" role="group" aria-label="First person 3D love room. Drag to look around and use the joystick or WASD to walk.">
+          <canvas id="roomCanvas"></canvas>
+          <div id="notesLayer" class="fallback-notes" hidden></div>
+          <div class="scene-vignette" aria-hidden="true"></div>
+          <div class="crosshair" aria-hidden="true">✦</div>
+          <div class="scene-hud">
+            <div class="hud-top"><span id="sceneHint">Drag to look · WASD or joystick to walk</span><button id="resetViewBtn" class="hud-btn" type="button">⟲ Centre</button></div>
+            <div id="joystick" class="joystick" aria-hidden="true"><span id="joystickKnob" class="joystick-knob"></span></div>
+            <div class="hud-bottom">Tap a frame to read it · tap empty space to look around</div>
           </div>
-          <div class="scene-hint" id="sceneHint">drag to look around ✦</div>
         </div>
       </div>
 
@@ -136,7 +131,7 @@
           </div>
         </div>
         <div class="sidebar-card glass soft-card">
-          <p class="eyebrow">Letters left here</p>
+          <p class="eyebrow">Left on the walls</p>
           <div class="stat-row"><strong id="noteCount">0</strong><span>and counting</span></div>
           <p id="roomSince" class="muted tiny">Our room opened today.</p>
           <button id="listBtn" class="btn btn-ghost btn-full btn-small" type="button">Read all letters</button>
@@ -145,7 +140,7 @@
     </div>
 
     <div class="room-bottom">
-      <button id="writeBtn" class="btn btn-primary btn-write" type="button"><span class="btn-icon">✎</span> Write a letter</button>
+      <button id="writeBtn" class="btn btn-primary btn-write" type="button"><span class="btn-icon">✎</span> Write or draw a note</button>
     </div>
   </section>
 </div>

@@ -29,8 +29,6 @@ const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const $ = (selector) => document.querySelector(selector);
 const modalRoot = $("#modalRoot");
 const toastRoot = $("#toastRoot");
-const scene = $("#scene");
-const room3d = $(".room-3d");
 const notesLayer = $("#notesLayer");
 
 let mode = "local";
@@ -43,6 +41,42 @@ let roomsUnsub = null;
 let roomUnsub = null;
 let newNoteId = null;
 let soundOn = localStorage.getItem("amorium.sound") === "on";
+
+const THREE_THEMES = {
+  sunset: { wall: 0x40203c, floor: 0x39203a, accent: 0xffae9c, glow: 0xffc39a, sky: ["#4b2b78", "#c7587d", "#ffb583"], night: false },
+  starlight: { wall: 0x181d43, floor: 0x1b2046, accent: 0xaab8ff, glow: 0x9faeff, sky: ["#080d2c", "#2c3576", "#6a5aa8"], night: true },
+  garden: { wall: 0x1c3d34, floor: 0x244337, accent: 0xa5e4bd, glow: 0xd6e9a8, sky: ["#20465e", "#5d9e87", "#d5e6a8"], night: false },
+  neon: { wall: 0x27163c, floor: 0x241536, accent: 0xff8ae2, glow: 0xff77c4, sky: ["#180b3a", "#5b1c75", "#ff5fa2"], night: true }
+};
+const DRAW_COLORS = ["#3c2733", "#e36b7b", "#f4a261", "#e9c46a", "#6fbf9b", "#6fa8dc", "#a98bd8", "#ffffff"];
+const DRAW_SIZES = [2, 5, 12];
+const FRAME_SLOTS = [
+  { p: [-3.3, 1.65, -4.62], ry: 0 }, { p: [-2.1, 1.65, -4.62], ry: 0 },
+  { p: [2.1, 1.65, -4.62], ry: 0 }, { p: [3.3, 1.65, -4.62], ry: 0 },
+  { p: [-4.62, 1.55, -2.9], ry: Math.PI / 2 }, { p: [-4.62, 1.55, -1.1], ry: Math.PI / 2 },
+  { p: [-4.62, 1.55, 0.7], ry: Math.PI / 2 }, { p: [-4.62, 1.55, 2.5], ry: Math.PI / 2 },
+  { p: [4.62, 1.55, -2.9], ry: -Math.PI / 2 }, { p: [4.62, 1.55, -1.1], ry: -Math.PI / 2 },
+  { p: [4.62, 1.55, 0.7], ry: -Math.PI / 2 }, { p: [4.62, 1.55, 2.5], ry: -Math.PI / 2 },
+  { p: [-3.3, 2.9, -4.62], ry: 0 }, { p: [3.3, 2.9, -4.62], ry: 0 },
+  { p: [-4.62, 2.85, -2.0], ry: Math.PI / 2 }, { p: [4.62, 2.85, -2.0], ry: -Math.PI / 2 }
+];
+
+let THREE = null;
+let threeReady = false;
+let renderer = null;
+let scene3d = null;
+let camera = null;
+let clock = null;
+let roomGroup = null;
+let framesGroup = null;
+let heartSprites = [];
+let builtKey = "";
+let yaw = 0;
+let pitch = 0;
+let lookDrag = null;
+const keysDown = new Set();
+const stick = { x: 0, y: 0, pointerId: null };
+let walkPhase = 0;
 
 const localKey = "amorium.data.v1";
 let localDB = {};
@@ -125,6 +159,17 @@ async function initStore() {
     mode = "local";
   }
   updateStatusPill();
+}
+
+async function initThree() {
+  try {
+    THREE = await import("https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js");
+    setupThreeRenderer();
+    threeReady = true;
+  } catch (error) {
+    console.warn("Amorium: 3D engine unavailable, showing flat wall view.", error);
+    threeReady = false;
+  }
 }
 
 async function read(path) {
@@ -497,20 +542,502 @@ function openInviteModal(room) {
   });
 }
 
-function createHeartParticles() {
-  if (notesLayer.parentElement.querySelector(".hearts-layer")?.childElementCount) return;
-  const layer = $("#heartsLayer");
-  layer.innerHTML = "";
-  for (let i = 0; i < 12; i++) {
-    const heart = document.createElement("span");
-    heart.className = "floating-heart";
-    heart.textContent = ["♥", "✦", "♡"][i % 3];
-    heart.style.setProperty("--left", `${5 + Math.random() * 90}%`);
-    heart.style.setProperty("--size", `${9 + Math.random() * 13}px`);
-    heart.style.setProperty("--dur", `${9 + Math.random() * 9}s`);
-    heart.style.setProperty("--delay", `${-Math.random() * 14}s`);
-    layer.appendChild(heart);
+function makeTexture(width, height, draw) {
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  draw(ctx, width, height);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+function makeBox(width, height, depth, color, options = {}) {
+  return new THREE.Mesh(
+    new THREE.BoxGeometry(width, height, depth),
+    new THREE.MeshStandardMaterial({ color, roughness: 0.82, ...options })
+  );
+}
+
+function floorTexture() {
+  return makeTexture(512, 512, (ctx, width, height) => {
+    ctx.fillStyle = "#3a2434";
+    ctx.fillRect(0, 0, width, height);
+    for (let i = 0; i < 12; i++) {
+      const y = i * (height / 12);
+      ctx.fillStyle = i % 2 ? "rgba(255,220,200,.045)" : "rgba(0,0,0,.08)";
+      ctx.fillRect(0, y, width, height / 12 - 2);
+      ctx.strokeStyle = "rgba(0,0,0,.22)";
+      ctx.beginPath();
+      ctx.moveTo(0, y + height / 12 - 1);
+      ctx.lineTo(width, y + height / 12 - 1);
+      ctx.stroke();
+      const offset = i % 2 ? 0 : 120;
+      for (let x = offset; x < width; x += 240) {
+        ctx.strokeStyle = "rgba(0,0,0,.18)";
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x, y + height / 12 - 2);
+        ctx.stroke();
+      }
+    }
+  });
+}
+
+function rugTexture() {
+  return makeTexture(512, 384, (ctx, width, height) => {
+    const gradient = ctx.createRadialGradient(width / 2, height / 2, 20, width / 2, height / 2, width / 2);
+    gradient.addColorStop(0, "rgba(255,175,160,.55)");
+    gradient.addColorStop(0.55, "rgba(201,155,255,.28)");
+    gradient.addColorStop(1, "rgba(201,155,255,0)");
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, width, height);
+    ctx.strokeStyle = "rgba(255,255,255,.18)";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.ellipse(width / 2, height / 2, width / 2 - 24, height / 2 - 24, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  });
+}
+
+function skyTexture(theme) {
+  return makeTexture(512, 320, (ctx, width, height) => {
+    const gradient = ctx.createLinearGradient(0, 0, 0, height);
+    gradient.addColorStop(0, theme.sky[0]);
+    gradient.addColorStop(0.6, theme.sky[1]);
+    gradient.addColorStop(1, theme.sky[2]);
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, width, height);
+    if (theme.night) {
+      for (let i = 0; i < 70; i++) {
+        ctx.fillStyle = `rgba(255,255,255,${0.3 + Math.random() * 0.7})`;
+        const size = Math.random() * 2 + 0.6;
+        ctx.beginPath();
+        ctx.arc(Math.random() * width, Math.random() * height * 0.7, size, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.fillStyle = theme.night ? "#fff6d8" : "#fff1b8";
+    ctx.shadowColor = theme.night ? "#fff6d8" : "#ffb56e";
+    ctx.shadowBlur = 40;
+    ctx.beginPath();
+    ctx.arc(width * 0.74, height * 0.34, theme.night ? 26 : 34, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+  });
+}
+
+function letterTexture(note, locked) {
+  return makeTexture(512, 380, (ctx, width, height) => {
+    ctx.fillStyle = note.paper || PAPERS[0];
+    ctx.fillRect(0, 0, width, height);
+    ctx.fillStyle = "rgba(120,70,85,.12)";
+    ctx.fillRect(0, 0, width, 8);
+    ctx.font = "bold 24px sans-serif";
+    ctx.fillStyle = "rgba(95,55,70,.8)";
+    ctx.fillText(String(note.authorName || "someone"), 26, 46);
+    ctx.font = "18px sans-serif";
+    ctx.fillStyle = "rgba(95,55,70,.45)";
+    ctx.fillText(dateLabel(note.createdAt || Date.now()), 26, 70);
+    if (locked) {
+      ctx.font = "60px serif";
+      ctx.textAlign = "center";
+      ctx.fillText("🔒", width / 2, height / 2 - 10);
+      ctx.font = "bold 25px sans-serif";
+      ctx.fillText("Sealed with love", width / 2, height / 2 + 35);
+      ctx.font = "19px sans-serif";
+      ctx.fillText(countdown(note.revealAt), width / 2, height / 2 + 68);
+      ctx.textAlign = "left";
+      return;
+    }
+    ctx.font = "31px Caveat, cursive";
+    ctx.fillStyle = "#4a303e";
+    const words = String(note.text || "").split(/\s+/);
+    const lines = [];
+    let line = "";
+    for (const word of words) {
+      const test = line ? `${line} ${word}` : word;
+      if (ctx.measureText(test).width > width - 52 && line) { lines.push(line); line = word; }
+      else line = test;
+      if (lines.length >= 8) break;
+    }
+    if (line && lines.length < 8) lines.push(line);
+    lines.forEach((text, index) => ctx.fillText(text, 26, 116 + index * 32));
+    ctx.font = "26px Caveat, cursive";
+    ctx.fillStyle = "rgba(95,55,70,.75)";
+    ctx.textAlign = "right";
+    ctx.fillText(`— ${note.authorName || "someone"}`, width - 26, height - 24);
+    ctx.textAlign = "left";
+  });
+}
+
+function heartTexture() {
+  return makeTexture(96, 96, (ctx, width) => {
+    ctx.fillStyle = "#ff91a8";
+    ctx.shadowColor = "#ff91a8";
+    ctx.shadowBlur = 18;
+    ctx.font = "64px serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("♥", width / 2, width / 2);
+  });
+}
+
+function disposeObject(object) {
+  object.traverse((child) => {
+    child.geometry?.dispose?.();
+    const materials = Array.isArray(child.material) ? child.material : [child.material];
+    materials.forEach((material) => {
+      material?.map?.dispose?.();
+      material?.dispose?.();
+    });
+  });
+}
+
+function resetView() {
+  if (!camera) return;
+  camera.position.set(0, 1.62, 2.9);
+  yaw = 0;
+  pitch = -0.02;
+  camera.rotation.set(pitch, yaw, 0, "YXZ");
+  stick.x = 0;
+  stick.y = 0;
+  $("#joystickKnob").style.transform = "translate(0px,0px)";
+}
+
+function resizeThree() {
+  if (!renderer || !camera) return;
+  const element = $("#scene");
+  const width = element.clientWidth;
+  const height = element.clientHeight;
+  if (!width || !height) return;
+  renderer.setSize(width, height, false);
+  camera.aspect = width / height;
+  camera.updateProjectionMatrix();
+}
+
+function setupThreeRenderer() {
+  const canvas = $("#roomCanvas");
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.6));
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  scene3d = new THREE.Scene();
+  camera = new THREE.PerspectiveCamera(72, 1, 0.05, 80);
+  camera.rotation.order = "YXZ";
+  clock = new THREE.Clock();
+  scene3d.add(new THREE.AmbientLight(0xffffff, 0.85));
+  scene3d.add(new THREE.HemisphereLight(0xffd9c6, 0x2a1830, 0.75));
+  resetView();
+  resizeThree();
+  window.addEventListener("resize", resizeThree);
+  setupFirstPersonControls();
+  requestAnimationFrame(animateThree);
+}
+
+function updateWalk(delta) {
+  if (!camera || modalRoot.childElementCount) { keysDown.clear(); return; }
+  let forward = 0;
+  let strafe = 0;
+  if (keysDown.has("w") || keysDown.has("arrowup")) forward += 1;
+  if (keysDown.has("s") || keysDown.has("arrowdown")) forward -= 1;
+  if (keysDown.has("a") || keysDown.has("arrowleft")) strafe -= 1;
+  if (keysDown.has("d") || keysDown.has("arrowright")) strafe += 1;
+  forward -= stick.y;
+  strafe += stick.x;
+  const length = Math.hypot(forward, strafe);
+  if (length > 1) { forward /= length; strafe /= length; }
+  if (Math.abs(forward) + Math.abs(strafe) > 0.02) {
+    const speed = 2.7 * delta;
+    camera.position.x += (-Math.sin(yaw) * forward + Math.cos(yaw) * strafe) * speed;
+    camera.position.z += (-Math.cos(yaw) * forward - Math.sin(yaw) * strafe) * speed;
+    camera.position.x = Math.max(-4.05, Math.min(4.05, camera.position.x));
+    camera.position.z = Math.max(-4.05, Math.min(4.05, camera.position.z));
+    walkPhase += delta * 9;
+    camera.position.y = 1.62 + Math.sin(walkPhase) * 0.025;
+  } else {
+    camera.position.y += (1.62 - camera.position.y) * 0.1;
   }
+}
+
+function animateThree() {
+  requestAnimationFrame(animateThree);
+  if (!threeReady || !$("#room").classList.contains("is-active")) return;
+  const delta = Math.min(clock.getDelta(), 0.05);
+  updateWalk(delta);
+  heartSprites.forEach((sprite) => {
+    sprite.position.y += sprite.userData.speed * delta;
+    sprite.position.x += Math.sin(Date.now() * 0.001 + sprite.userData.seed) * 0.004;
+    if (sprite.position.y > 3.5) {
+      sprite.position.y = 0.15;
+      sprite.position.x = (Math.random() - 0.5) * 8;
+      sprite.position.z = (Math.random() - 0.5) * 8;
+    }
+  });
+  renderer.render(scene3d, camera);
+}
+
+function buildRoomScene(room) {
+  const key = `${room.id}:${room.theme}`;
+  if (builtKey === key || !threeReady) return;
+  builtKey = key;
+  if (roomGroup) { scene3d.remove(roomGroup); disposeObject(roomGroup); }
+  roomGroup = new THREE.Group();
+  scene3d.add(roomGroup);
+  const theme = THREE_THEMES[room.theme] || THREE_THEMES.sunset;
+  scene3d.background = new THREE.Color(theme.wall).multiplyScalar(0.42);
+  scene3d.fog = new THREE.Fog(theme.wall, 13, 30);
+
+  const shell = new THREE.Mesh(
+    new THREE.BoxGeometry(9.4, 3.8, 9.4),
+    new THREE.MeshStandardMaterial({ color: theme.wall, side: THREE.BackSide, roughness: 0.95 })
+  );
+  roomGroup.add(shell);
+
+  const floor = new THREE.Mesh(
+    new THREE.PlaneGeometry(9.3, 9.3),
+    new THREE.MeshStandardMaterial({ map: floorTexture(), roughness: 0.95 })
+  );
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.y = 0.02;
+  roomGroup.add(floor);
+
+  for (let i = -3; i <= 3; i++) {
+    const beam = makeBox(9.2, 0.09, 0.09, theme.wall, { emissive: theme.accent, emissiveIntensity: 0.12 });
+    beam.position.set(0, 3.66, i * 1.3);
+    roomGroup.add(beam);
+  }
+
+  const rug = new THREE.Mesh(
+    new THREE.PlaneGeometry(4.6, 3.4),
+    new THREE.MeshBasicMaterial({ map: rugTexture(), transparent: true, depthWrite: false })
+  );
+  rug.rotation.x = -Math.PI / 2;
+  rug.position.set(0, 0.04, 0.5);
+  roomGroup.add(rug);
+
+  const windowPane = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.7, 1.65),
+    new THREE.MeshBasicMaterial({ map: skyTexture(theme) })
+  );
+  windowPane.position.set(0, 2.15, -4.67);
+  roomGroup.add(windowPane);
+  const frameMaterial = new THREE.MeshStandardMaterial({ color: 0x1d1222, roughness: 0.7 });
+  [[0, 2.15 + 0.88, -4.64, 2.95, 0.12, 0.12], [0, 2.15 - 0.88, -4.64, 2.95, 0.12, 0.12], [-1.41, 2.15, -4.64, 0.12, 1.8, 0.12], [1.41, 2.15, -4.64, 0.12, 1.8, 0.12], [0, 2.15, -4.63, 0.09, 1.7, 0.1]].forEach(([x, y, z, w, h, d]) => {
+    const piece = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), frameMaterial);
+    piece.position.set(x, y, z);
+    roomGroup.add(piece);
+  });
+  [-1.72, 1.72].forEach((x) => {
+    const curtain = makeBox(0.42, 2.15, 0.16, theme.accent, { roughness: 0.95 });
+    curtain.position.set(x, 2.1, -4.5);
+    roomGroup.add(curtain);
+  });
+  const windowGlow = new THREE.PointLight(theme.glow, 14, 9, 2);
+  windowGlow.position.set(0, 2.1, -4.0);
+  roomGroup.add(windowGlow);
+
+  for (let i = 0; i < 14; i++) {
+    const t = i / 13;
+    const bulb = new THREE.Mesh(
+      new THREE.SphereGeometry(0.055, 8, 8),
+      new THREE.MeshStandardMaterial({ color: 0xfff1c9, emissive: 0xffd6a5, emissiveIntensity: 2.4 })
+    );
+    bulb.position.set(-4.2 + t * 8.4, 3.15 - Math.sin(t * Math.PI) * 0.28, -3.6 + Math.sin(t * Math.PI) * 0.5);
+    roomGroup.add(bulb);
+  }
+  const lampLight = new THREE.PointLight(theme.glow, 12, 10, 2);
+  lampLight.position.set(0, 3.0, -2.4);
+  roomGroup.add(lampLight);
+
+  const shelf = makeBox(2.2, 0.12, 0.5, 0x5a3a46);
+  shelf.position.set(-4.35, 1.05, 1.5);
+  shelf.rotation.y = Math.PI / 2;
+  roomGroup.add(shelf);
+  [0xc98bf0, 0xff91a8, 0x9ce0b5, 0xffd6a5].forEach((color, index) => {
+    const book = makeBox(0.2, 0.48 + (index % 2) * 0.1, 0.32, color);
+    book.position.set(-4.32, 1.32, 0.85 + index * 0.32);
+    roomGroup.add(book);
+  });
+
+  const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.22, 0.42, 10), new THREE.MeshStandardMaterial({ color: 0xc7796c, roughness: 0.9 }));
+  pot.position.set(-3.6, 0.21, -3.2);
+  roomGroup.add(pot);
+  for (let i = 0; i < 7; i++) {
+    const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 8), new THREE.MeshStandardMaterial({ color: 0x6fae87, roughness: 0.9 }));
+    leaf.position.set(-3.6 + Math.cos(i * 1.2) * 0.22, 0.65 + (i % 3) * 0.16, -3.2 + Math.sin(i * 1.2) * 0.22);
+    roomGroup.add(leaf);
+  }
+
+  const tableTop = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.85, 0.1, 24), new THREE.MeshStandardMaterial({ color: 0x6b4350, roughness: 0.7 }));
+  tableTop.position.set(2.3, 0.78, 1.9);
+  roomGroup.add(tableTop);
+  const tableLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.16, 0.76, 12), new THREE.MeshStandardMaterial({ color: 0x4a2c38, roughness: 0.8 }));
+  tableLeg.position.set(2.3, 0.39, 1.9);
+  roomGroup.add(tableLeg);
+  const vase = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.2, 0.36, 12), new THREE.MeshStandardMaterial({ color: 0xf1d7c4, roughness: 0.5 }));
+  vase.position.set(2.3, 1.0, 1.9);
+  roomGroup.add(vase);
+  [0xff91a8, 0xffd6a5, 0xc99bff].forEach((color, index) => {
+    const flower = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 8), new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.3 }));
+    flower.position.set(2.3 + Math.cos(index * 2) * 0.12, 1.32 + (index % 2) * 0.12, 1.9 + Math.sin(index * 2) * 0.12);
+    roomGroup.add(flower);
+  });
+
+  const floorLamp = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.8, 8), new THREE.MeshStandardMaterial({ color: 0x6b5260 }));
+  floorLamp.position.set(3.6, 0.9, -2.6);
+  roomGroup.add(floorLamp);
+  const shade = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.44, 16, 1, true), new THREE.MeshStandardMaterial({ color: 0xffd6a5, side: THREE.DoubleSide, emissive: 0xffb97a, emissiveIntensity: 0.5 }));
+  shade.position.set(3.6, 1.9, -2.6);
+  roomGroup.add(shade);
+  const readingLight = new THREE.PointLight(0xffd6a5, 7, 6, 2);
+  readingLight.position.set(3.6, 1.75, -2.6);
+  roomGroup.add(readingLight);
+
+  const heartMap = heartTexture();
+  heartSprites.forEach((sprite) => scene3d.remove(sprite));
+  heartSprites = [];
+  for (let i = 0; i < 10; i++) {
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: heartMap, transparent: true, opacity: 0.45, depthWrite: false }));
+    sprite.scale.set(0.28, 0.28, 1);
+    sprite.position.set((Math.random() - 0.5) * 8, Math.random() * 3.4, (Math.random() - 0.5) * 8);
+    sprite.userData = { speed: 0.18 + Math.random() * 0.28, seed: Math.random() * 6 };
+    heartSprites.push(sprite);
+    scene3d.add(sprite);
+  }
+}
+
+function paperTextureFor(note, locked, paperMesh) {
+  if (note.type === "drawing" && note.image) {
+    const placeholder = makeTexture(512, 380, (ctx, width, height) => {
+      ctx.fillStyle = "#fff8ec";
+      ctx.fillRect(0, 0, width, height);
+      ctx.fillStyle = "#b98a9c";
+      ctx.font = "bold 30px sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("loading drawing…", width / 2, height / 2);
+      ctx.textAlign = "left";
+    });
+    new THREE.TextureLoader().load(note.image, (texture) => {
+      texture.colorSpace = THREE.SRGBColorSpace;
+      paperMesh.material.map?.dispose?.();
+      paperMesh.material.map = texture;
+      paperMesh.material.needsUpdate = true;
+    });
+    return placeholder;
+  }
+  return letterTexture(note, locked);
+}
+
+function updateNoteObjects(room) {
+  if (!threeReady) return;
+  if (framesGroup) { scene3d.remove(framesGroup); disposeObject(framesGroup); }
+  framesGroup = new THREE.Group();
+  scene3d.add(framesGroup);
+  const notes = Object.entries(room.notes || {}).sort((a, b) => (b[1].createdAt || 0) - (a[1].createdAt || 0)).slice(0, FRAME_SLOTS.length);
+  notes.forEach(([id, note], index) => {
+    const slot = FRAME_SLOTS[index];
+    const locked = note.revealAt && note.revealAt > Date.now();
+    const seed = hashNumber(id);
+    const group = new THREE.Group();
+    const isDrawing = note.type === "drawing" && note.image;
+    const frame = makeBox(1.32, 1.0, 0.07, isDrawing ? 0xd8a7a0 : 0xcab9a8, { emissive: isDrawing ? 0x4a2a35 : 0x2a1f28, emissiveIntensity: 0.2 });
+    const paper = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.17, 0.85),
+      new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })
+    );
+    paper.position.z = 0.042;
+    paper.material.map = paperTextureFor(note, locked, paper);
+    paper.material.needsUpdate = true;
+    frame.userData.noteId = id;
+    paper.userData.noteId = id;
+    group.add(frame, paper);
+    group.position.set(slot.p[0], slot.p[1], slot.p[2]);
+    group.rotation.y = slot.ry;
+    group.rotation.z = ((seed % 7) - 3) * 0.012;
+    framesGroup.add(group);
+  });
+}
+
+function setupFirstPersonControls() {
+  const canvas = $("#roomCanvas");
+  const joystick = $("#joystick");
+  const knob = $("#joystickKnob");
+
+  const raycastNote = (event) => {
+    if (!framesGroup || !currentRoom) return;
+    const rect = canvas.getBoundingClientRect();
+    const pointer = new THREE.Vector2(
+      ((event.clientX - rect.left) / rect.width) * 2 - 1,
+      -((event.clientY - rect.top) / rect.height) * 2 + 1
+    );
+    const raycaster = new THREE.Raycaster();
+    raycaster.setFromCamera(pointer, camera);
+    const hits = raycaster.intersectObjects(framesGroup.children, true);
+    const hit = hits.find((item) => item.object.userData.noteId);
+    if (hit) { chime(); openLetterModal(currentRoom, hit.object.userData.noteId); }
+  };
+
+  canvas.addEventListener("pointerdown", (event) => {
+    lookDrag = { x: event.clientX, y: event.clientY, startYaw: yaw, startPitch: pitch, moved: 0 };
+    canvas.setPointerCapture?.(event.pointerId);
+    $("#sceneHint").textContent = "Drag to look · WASD or joystick to walk";
+  });
+  canvas.addEventListener("pointermove", (event) => {
+    if (!lookDrag) return;
+    const dx = event.clientX - lookDrag.x;
+    const dy = event.clientY - lookDrag.y;
+    lookDrag.moved = Math.max(lookDrag.moved, Math.hypot(dx, dy));
+    if (lookDrag.moved > 3) {
+      yaw = lookDrag.startYaw - dx * 0.0032;
+      pitch = Math.max(-1.1, Math.min(1.1, lookDrag.startPitch - dy * 0.0028));
+      camera.rotation.set(pitch, yaw, 0, "YXZ");
+    }
+  });
+  canvas.addEventListener("pointerup", (event) => {
+    if (lookDrag && lookDrag.moved < 7) raycastNote(event);
+    lookDrag = null;
+  });
+  canvas.addEventListener("pointercancel", () => { lookDrag = null; });
+
+  const moveStick = (event) => {
+    const rect = joystick.getBoundingClientRect();
+    const radius = rect.width * 0.36;
+    let dx = event.clientX - (rect.left + rect.width / 2);
+    let dy = event.clientY - (rect.top + rect.height / 2);
+    const distance = Math.hypot(dx, dy);
+    if (distance > radius) { dx = (dx / distance) * radius; dy = (dy / distance) * radius; }
+    stick.x = dx / radius;
+    stick.y = dy / radius;
+    knob.style.transform = `translate(${dx}px,${dy}px)`;
+  };
+  joystick.addEventListener("pointerdown", (event) => {
+    stick.pointerId = event.pointerId;
+    joystick.setPointerCapture?.(event.pointerId);
+    moveStick(event);
+  });
+  joystick.addEventListener("pointermove", (event) => { if (stick.pointerId === event.pointerId) moveStick(event); });
+  const releaseStick = () => {
+    stick.pointerId = null;
+    stick.x = 0;
+    stick.y = 0;
+    knob.style.transform = "translate(0px,0px)";
+  };
+  joystick.addEventListener("pointerup", releaseStick);
+  joystick.addEventListener("pointercancel", releaseStick);
+
+  $("#resetViewBtn").addEventListener("click", resetView);
+  document.addEventListener("keydown", (event) => {
+    if (!$("#room").classList.contains("is-active") || modalRoot.childElementCount) return;
+    if (["INPUT", "TEXTAREA"].includes(event.target.tagName)) return;
+    const key = event.key.toLowerCase();
+    if (["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright"].includes(key)) {
+      keysDown.add(key);
+      event.preventDefault();
+    }
+  });
+  document.addEventListener("keyup", (event) => keysDown.delete(event.key.toLowerCase()));
+  window.addEventListener("blur", () => keysDown.clear());
 }
 
 function notePosition(noteId, index, columns, rows) {
@@ -535,7 +1062,9 @@ function noteCardMarkup(note, noteId, index, columns, rows) {
   const liked = Boolean(note.hearts?.[identity?.id]);
   const preview = locked
     ? `<div class="note-locked"><span>🔒</span>${esc(countdown(note.revealAt))}</div>`
-    : `<div class="note-text">${esc(note.text)}</div>`;
+    : note.type === "drawing"
+      ? `<div class="note-text">🎨 ${esc(note.text || "a little drawing")}</div>`
+      : `<div class="note-text">${esc(note.text)}</div>`;
   return `<div class="note-card${newNoteId === noteId ? " is-new" : ""}" role="button" tabindex="0" data-note="${esc(noteId)}" style="--x:${position.x}%;--y:${position.y}%;--z:${position.z}px;--tilt:${position.tilt}deg;--delay:${position.delay}s;--paper:${esc(note.paper || PAPERS[0])}">
     <div class="note-top"><span class="note-avatar">${esc(note.avatar || "♡")}</span><span class="note-author">${esc(note.authorName || "someone")}</span></div>
     ${preview}
@@ -557,20 +1086,34 @@ function renderRoom(room) {
   $("#roomSince").textContent = days === 1 ? "Our room opened today." : `Our room has been ours for ${days} days.`;
   const members = Object.values(room.members || {});
   $("#memberList").innerHTML = members.map((member) => `<div class="member${member.name === identity?.name ? " you" : ""}"><span class="member-avatar">${esc(member.avatar)}</span><span class="member-name">${esc(member.name)}</span><span class="member-dot"></span></div>`).join("") || "<p class='muted tiny'>Just you for now — invite someone ♡</p>";
-  const columns = window.innerWidth < 600 ? 2 : 3;
-  const visible = notes.slice(0, 12);
-  const rows = Math.ceil(visible.length / columns);
-  notesLayer.innerHTML = visible.map(([id, note], index) => noteCardMarkup(note, id, index, columns, rows)).join("");
-  if (notes.length > 12) {
-    notesLayer.insertAdjacentHTML("beforeend", `<button type="button" class="btn btn-ghost btn-small" data-all-notes style="position:absolute;left:50%;bottom:5%;transform:translateX(-50%);z-index:8">+ ${notes.length - 12} more letters</button>`);
+  if (threeReady) {
+    buildRoomScene(room);
+    resizeThree();
+    updateNoteObjects(room);
+    notesLayer.hidden = true;
+    $(".scene-hud").hidden = false;
+    $(".crosshair").hidden = false;
+    $("#sceneHint").textContent = "Drag to look · WASD or joystick to walk";
+  } else {
+    notesLayer.hidden = false;
+    $(".scene-hud").hidden = true;
+    $(".crosshair").hidden = true;
+    const columns = window.innerWidth < 600 ? 2 : 3;
+    const visible = notes.slice(0, 12);
+    const rows = Math.ceil(visible.length / columns);
+    notesLayer.innerHTML = visible.map(([id, note], index) => noteCardMarkup(note, id, index, columns, rows)).join("") || "<p class='muted' style='grid-column:1/-1'>No letters on the walls yet. Write the first one ♡</p>";
+    if (notes.length > 12) {
+      notesLayer.insertAdjacentHTML("beforeend", `<button type="button" class="btn btn-ghost btn-small" data-all-notes style="grid-column:1/-1;justify-self:center">+ ${notes.length - 12} more</button>`);
+    }
   }
-  createHeartParticles();
   if (newNoteId) setTimeout(() => { newNoteId = null; }, 800);
 }
 
 function openRoom(id, isNew = false) {
+  const changedRoom = currentRoomId !== id;
   if (roomUnsub) roomUnsub();
   currentRoomId = id;
+  if (threeReady && changedRoom) resetView();
   showScreen("room");
   updateStatusPill();
   if (isNew) toast("Make yourself at home ✦");
@@ -579,23 +1122,101 @@ function openRoom(id, isNew = false) {
 
 function openComposeModal(room) {
   let selectedPaper = PAPERS[0];
-  openModal(`${modalHead("Leave a letter", "Write from the heart. It will stay right here.")}
-    <div class="prompt-row">${PROMPTS.map((prompt) => `<button type="button" class="prompt-chip" data-prompt="${esc(prompt)}">${esc(prompt.slice(0, 26))}…</button>`).join("")}</div>
-    <textarea id="letterText" class="compose-textarea" maxlength="800" placeholder="Dear you…"></textarea>
-    <div class="compose-foot"><span class="char-count" id="charCount">0 / 800</span><span class="tiny muted">handwritten with love</span></div>
-    <p class="field-label">Paper</p>
-    <div class="palette-row">${PAPERS.map((paper) => `<button type="button" class="palette-swatch${paper === selectedPaper ? " is-selected" : ""}" data-paper="${paper}" style="--swatch:${paper}" aria-label="Paper color"></button>`).join("")}</div>
+  let composeMode = "letter";
+  let drawColor = DRAW_COLORS[0];
+  let drawSize = DRAW_SIZES[1];
+  let erasing = false;
+  let hasDrawn = false;
+  const undoStack = [];
+  openModal(`${modalHead("Leave something lovely", "Write a letter or draw a little picture for them.")}
+    <div class="compose-tabs"><button type="button" class="compose-tab is-active" data-mode="letter">✎ Letter</button><button type="button" class="compose-tab" data-mode="drawing">🎨 Drawing</button></div>
+    <div id="letterPanel">
+      <div class="prompt-row">${PROMPTS.map((prompt) => `<button type="button" class="prompt-chip" data-prompt="${esc(prompt)}">${esc(prompt.slice(0, 26))}…</button>`).join("")}</div>
+      <textarea id="letterText" class="compose-textarea" maxlength="800" placeholder="Dear you…"></textarea>
+      <div class="compose-foot"><span class="char-count" id="charCount">0 / 800</span><span class="tiny muted">handwritten with love</span></div>
+      <p class="field-label">Paper</p>
+      <div class="palette-row">${PAPERS.map((paper) => `<button type="button" class="palette-swatch${paper === selectedPaper ? " is-selected" : ""}" data-paper="${paper}" style="--swatch:${paper}" aria-label="Paper color"></button>`).join("")}</div>
+    </div>
+    <div id="drawingPanel" hidden>
+      <div class="draw-toolbar">
+        ${DRAW_COLORS.map((color) => `<button type="button" class="draw-color${color === drawColor ? " is-selected" : ""}" data-color="${color}" style="--swatch:${color}" aria-label="Ink color"></button>`).join("")}
+        ${DRAW_SIZES.map((size) => `<button type="button" class="draw-size${size === drawSize ? " is-selected" : ""}" data-size="${size}">${size === 2 ? "·" : size === 5 ? "●" : "⬤"}</button>`).join("")}
+        <button type="button" class="draw-tool-btn" id="eraserBtn">⌫ Erase</button>
+        <button type="button" class="draw-tool-btn" id="undoBtn">↶ Undo</button>
+        <button type="button" class="draw-tool-btn" id="clearBtn">✕ Clear</button>
+      </div>
+      <canvas id="drawCanvas" class="draw-canvas" width="640" height="400"></canvas>
+      <input id="drawCaption" class="draw-caption" maxlength="80" placeholder="A few words about your drawing…">
+    </div>
     <div class="schedule-row">
       <label><input type="checkbox" id="sealLater"> 🔒 Seal it for later</label>
       <input type="date" id="revealDate" disabled min="${new Date(Date.now() + 86400000).toISOString().slice(0, 10)}">
     </div>
     <div class="compose-actions"><button class="btn btn-ghost" data-close type="button">Keep thinking</button><button class="btn btn-primary" id="sendLetter" type="button">Seal & send ♡</button></div>
-    <p class="seal-note">Sealed letters appear locked until the day you choose.</p>`,
+    <p class="seal-note">Sealed pieces stay locked until the day you choose.</p>`,
   (dialog, close) => {
     const textarea = dialog.querySelector("#letterText");
     const count = dialog.querySelector("#charCount");
     const later = dialog.querySelector("#sealLater");
     const dateInput = dialog.querySelector("#revealDate");
+    const letterPanel = dialog.querySelector("#letterPanel");
+    const drawingPanel = dialog.querySelector("#drawingPanel");
+    const canvas = dialog.querySelector("#drawCanvas");
+    const ctx = canvas.getContext("2d");
+
+    const clearCanvas = () => {
+      ctx.fillStyle = "#fff8ec";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      hasDrawn = false;
+    };
+    const snapshot = () => {
+      undoStack.push(ctx.getImageData(0, 0, canvas.width, canvas.height));
+      if (undoStack.length > 12) undoStack.shift();
+    };
+    const point = (event) => {
+      const rect = canvas.getBoundingClientRect();
+      return {
+        x: (event.clientX - rect.left) * (canvas.width / rect.width),
+        y: (event.clientY - rect.top) * (canvas.height / rect.height)
+      };
+    };
+    clearCanvas();
+    let drawing = false;
+    let last = null;
+    canvas.addEventListener("pointerdown", (event) => {
+      snapshot();
+      drawing = true;
+      hasDrawn = true;
+      last = point(event);
+      canvas.setPointerCapture?.(event.pointerId);
+    });
+    canvas.addEventListener("pointermove", (event) => {
+      if (!drawing) return;
+      const current = point(event);
+      ctx.strokeStyle = erasing ? "#fff8ec" : drawColor;
+      ctx.lineWidth = erasing ? drawSize * 4 : drawSize;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.beginPath();
+      ctx.moveTo(last.x, last.y);
+      ctx.lineTo(current.x, current.y);
+      ctx.stroke();
+      last = current;
+    });
+    const stopDrawing = () => { drawing = false; last = null; };
+    canvas.addEventListener("pointerup", stopDrawing);
+    canvas.addEventListener("pointercancel", stopDrawing);
+
+    dialog.querySelector(".compose-tabs").addEventListener("click", (event) => {
+      const tab = event.target.closest("[data-mode]");
+      if (!tab) return;
+      composeMode = tab.dataset.mode;
+      dialog.querySelectorAll(".compose-tab").forEach((item) => item.classList.toggle("is-active", item === tab));
+      letterPanel.hidden = composeMode !== "letter";
+      drawingPanel.hidden = composeMode !== "drawing";
+      if (composeMode === "drawing") dialog.querySelector("#drawCaption").focus();
+      else textarea.focus();
+    });
     textarea.addEventListener("input", () => { count.textContent = `${textarea.value.length} / 800`; });
     textarea.focus();
     dialog.querySelector(".prompt-row").addEventListener("click", (event) => {
@@ -611,10 +1232,36 @@ function openComposeModal(room) {
       selectedPaper = swatch.dataset.paper;
       dialog.querySelectorAll(".palette-swatch").forEach((item) => item.classList.toggle("is-selected", item === swatch));
     });
+    dialog.querySelector(".draw-toolbar").addEventListener("click", (event) => {
+      const color = event.target.closest("[data-color]");
+      const size = event.target.closest("[data-size]");
+      if (color) {
+        drawColor = color.dataset.color;
+        erasing = false;
+        dialog.querySelector("#eraserBtn").classList.remove("is-selected");
+        dialog.querySelectorAll(".draw-color").forEach((item) => item.classList.toggle("is-selected", item === color));
+      }
+      if (size) {
+        drawSize = Number(size.dataset.size);
+        dialog.querySelectorAll(".draw-size").forEach((item) => item.classList.toggle("is-selected", item === size));
+      }
+      if (event.target.closest("#eraserBtn")) {
+        erasing = !erasing;
+        dialog.querySelector("#eraserBtn").classList.toggle("is-selected", erasing);
+      }
+      if (event.target.closest("#undoBtn")) {
+        const previous = undoStack.pop();
+        if (previous) ctx.putImageData(previous, 0, 0);
+        hasDrawn = undoStack.length > 0;
+      }
+      if (event.target.closest("#clearBtn")) { clearCanvas(); undoStack.length = 0; }
+    });
     later.addEventListener("change", () => { dateInput.disabled = !later.checked; if (later.checked) dateInput.focus(); });
     dialog.querySelector("#sendLetter").addEventListener("click", async () => {
-      const text = textarea.value.trim();
-      if (!text) { toast("Write a little something first ♡"); textarea.focus(); return; }
+      const isDrawing = composeMode === "drawing";
+      const text = isDrawing ? dialog.querySelector("#drawCaption").value.trim() : textarea.value.trim();
+      if (isDrawing && !hasDrawn) { toast("Draw a little something first ♡"); return; }
+      if (!isDrawing && !text) { toast("Write a little something first ♡"); textarea.focus(); return; }
       let revealAt = null;
       if (later.checked && dateInput.value) {
         revealAt = new Date(`${dateInput.value}T23:59:59`).getTime();
@@ -623,15 +1270,17 @@ function openComposeModal(room) {
       const id = randomId("note");
       const note = {
         id, authorId: identity.id, authorName: identity.name, avatar: identity.avatar,
-        text: text.slice(0, 800), paper: selectedPaper, createdAt: Date.now(),
-        revealAt, hearts: { [identity.id]: false }
+        text: text.slice(0, 80), paper: isDrawing ? "#fff8ec" : selectedPaper,
+        createdAt: Date.now(), revealAt, hearts: { [identity.id]: false }, type: isDrawing ? "drawing" : "letter"
       };
+      if (isDrawing) note.image = canvas.toDataURL("image/jpeg", 0.82);
+      else note.text = text.slice(0, 800);
       await update(`rooms/${room.id}/notes/${id}`, note);
       newNoteId = id;
       close();
       confetti();
       chime();
-      toast(revealAt ? "Sealed with love 🔒" : "Your letter is on the wall ♡");
+      toast(revealAt ? "Sealed with love 🔒" : isDrawing ? "Your drawing is on the wall ♡" : "Your letter is on the wall ♡");
     });
   });
 }
@@ -639,20 +1288,22 @@ function openComposeModal(room) {
 function openLetterModal(room, noteId) {
   const note = room.notes?.[noteId];
   if (!note) return;
+  const isDrawing = note.type === "drawing" && note.image;
   const locked = note.revealAt && note.revealAt > Date.now();
   if (locked) {
-    openModal(`${modalHead("A sealed letter", `From ${note.authorName}`)}
+    openModal(`${modalHead(isDrawing ? "A sealed surprise" : "A sealed letter", `From ${note.authorName}`)}
       <div class="letter-sheet locked-letter"><div><span class="lock-icon">🔒</span><h2>This one is waiting.</h2><p>It opens ${esc(countdown(note.revealAt))}.<br>Patience is part of the surprise.</p></div></div>`);
     return;
   }
   const hearts = Object.values(note.hearts || {}).filter(Boolean).length;
   const liked = Boolean(note.hearts?.[identity?.id]);
-  openModal(`${modalHead("A letter for you", `Left by ${note.authorName}`)}
+  const content = isDrawing
+    ? `<div class="letter-to">A little drawing for you</div><img class="drawing-image" src="${esc(note.image)}" alt="Drawing left by ${esc(note.authorName)}">${note.text ? `<div class="drawing-caption">${esc(note.text)}</div>` : ""}`
+    : `<div class="letter-to">Dear you,</div><div class="letter-body">${esc(note.text)}</div><div class="letter-sign">— ${esc(note.authorName)}</div>`;
+  openModal(`${modalHead(isDrawing ? "A drawing for you" : "A letter for you", `Left by ${note.authorName}`)}
     <div class="letter-sheet" style="--paper:${esc(note.paper || PAPERS[0])}">
       <div class="letter-stamp">${esc(note.avatar || "♡")}</div>
-      <div class="letter-to">Dear you,</div>
-      <div class="letter-body">${esc(note.text)}</div>
-      <div class="letter-sign">— ${esc(note.authorName)}</div>
+      ${content}
       <div class="letter-date"><span>${esc(dateLabel(note.createdAt || Date.now()))}</span><button type="button" class="letter-heart${liked ? " is-liked" : ""}" id="letterHeart">${liked ? "♥" : "♡"} ${hearts || ""} ${hearts === 1 ? "heart" : "hearts"}</button></div>
     </div>`,
   (dialog, close) => {
@@ -668,11 +1319,16 @@ function openLetterModal(room, noteId) {
 
 function openListModal(room) {
   const notes = Object.entries(room.notes || {}).sort((a, b) => (b[1].createdAt || 0) - (a[1].createdAt || 0));
-  if (!notes.length) { toast("No letters here yet — write the first one ♡"); return; }
-  openModal(`${modalHead("All our letters", `${notes.length} little pieces of us`)}
+  if (!notes.length) { toast("Nothing here yet — write the first one ♡"); return; }
+  openModal(`${modalHead("Everything on our walls", `${notes.length} little pieces of us`)}
     <div class="letter-list">${notes.map(([id, note]) => {
       const locked = note.revealAt && note.revealAt > Date.now();
-      return `<button type="button" class="list-letter" data-open-note="${esc(id)}"><span class="list-avatar">${esc(note.avatar || "♡")}</span><span class="list-main"><strong>${esc(note.authorName)} · ${esc(dateLabel(note.createdAt || Date.now()))}</strong><span>${locked ? "🔒 sealed letter" : esc(note.text)}</span></span><span class="list-arrow">›</span></button>`;
+      const isDrawing = note.type === "drawing" && note.image;
+      const thumbnail = isDrawing
+        ? `<img class="list-thumb" src="${esc(note.image)}" alt="">`
+        : `<span class="list-avatar">${esc(note.avatar || "♡")}</span>`;
+      const summary = locked ? "🔒 sealed surprise" : isDrawing ? `🎨 ${note.text || "a little drawing"}` : note.text;
+      return `<button type="button" class="list-letter" data-open-note="${esc(id)}">${thumbnail}<span class="list-main"><strong>${esc(note.authorName)} · ${esc(dateLabel(note.createdAt || Date.now()))}</strong><span>${esc(summary)}</span></span><span class="list-arrow">›</span></button>`;
     }).join("")}</div>`,
   (dialog, close) => {
     dialog.querySelector(".letter-list").addEventListener("click", (event) => {
@@ -723,39 +1379,6 @@ function openStatusModal() {
       : "The Firebase project in the config is currently deactivated, so everything works privately in this browser. You can still create rooms, write letters and share the room layout with a link. Reactivate the Firebase Realtime Database in the Firebase console and this same site will sync automatically."}</p>
     <ul class="info-list"><li>Keep your invite link private.</li><li>Letters are never sent anywhere else.</li><li>Clearing browser data removes local letters — save a copy of anything precious.</li></ul>
     <div class="compose-actions"><button class="btn btn-primary" data-close type="button">Got it</button></div>`);
-}
-
-function setupSceneInteraction() {
-  let dragging = false;
-  let startX = 0;
-  let startY = 0;
-  let baseX = 0;
-  let baseY = 0;
-  let rx = 0;
-  let ry = 0;
-  const apply = () => {
-    room3d.style.setProperty("--rx", `${rx.toFixed(2)}deg`);
-    room3d.style.setProperty("--ry", `${ry.toFixed(2)}deg`);
-  };
-  scene.addEventListener("pointerdown", (event) => {
-    if (event.target.closest(".note-card, [data-all-notes]")) return;
-    dragging = true;
-    startX = event.clientX;
-    startY = event.clientY;
-    baseX = rx;
-    baseY = ry;
-    scene.setPointerCapture?.(event.pointerId);
-  });
-  scene.addEventListener("pointermove", (event) => {
-    if (!dragging) return;
-    ry = Math.max(-18, Math.min(18, baseY + (event.clientX - startX) * 0.11));
-    rx = Math.max(-12, Math.min(12, baseX - (event.clientY - startY) * 0.07));
-    apply();
-    $("#sceneHint").classList.add("is-hidden");
-  });
-  const stop = () => { dragging = false; };
-  scene.addEventListener("pointerup", stop);
-  scene.addEventListener("pointercancel", stop);
 }
 
 function bindEvents() {
@@ -846,7 +1469,6 @@ function bindEvents() {
     if (currentRoom && $("#room").classList.contains("is-active")) renderRoom(currentRoom);
   });
 
-  setupSceneInteraction();
 }
 
 async function init() {
@@ -854,7 +1476,7 @@ async function init() {
   const params = new URLSearchParams(location.search);
   const code = params.get("room");
   if (code) pendingInvite = code.toUpperCase();
-  await initStore();
+  await Promise.all([initStore(), initThree()]);
   await importSeedIfPresent();
   if (!identity) {
     showScreen("onboarding");
